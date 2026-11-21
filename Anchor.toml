@@ -1,0 +1,24 @@
+[toolchain]
+anchor_version = "0.31.1"
+solana_version = "4.2.2"
+package_manager = "npm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.devnet]
+stipend = "5avjExXebajp1A6n5EdJa4n2ndaXwyZ9Uwaauy79wWeZ"
+
+[programs.localnet]
+stipend = "5avjExXebajp1A6n5EdJa4n2ndaXwyZ9Uwaauy79wWeZ"
+
+[registry]
+url = "https://api.apr.dev"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "npx tsx --test tests/stipend.test.ts"
