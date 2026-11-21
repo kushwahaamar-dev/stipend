@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["app/src", "app/vite.config.ts", "tests", "clients/js/src"]
+  "include": ["app/src", "app/vite.config.ts", "app/agent-server.ts", "tests", "clients/js/src"]
 }

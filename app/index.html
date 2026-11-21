@@ -50,9 +50,20 @@
             <span class="addr" id="agentAddr"></span>
           </div>
           <p class="note">
-            These buttons sign as the agent. Each one sends a real transaction, and the program decides what happens to
-            it.
+            The agent is Claude with a pay tool and its own key. Give it a job. It decides what to pay, and the program
+            decides whether each payment goes through.
           </p>
+          <form class="field" id="taskForm">
+            <input id="task" aria-label="A job for the agent" placeholder="Give the agent a job" autocomplete="off" />
+            <button id="ask" disabled>Send</button>
+          </form>
+          <div class="actions">
+            <button class="preset" disabled data-task="Call the inference API twice and pull the data feed once.">A small job</button>
+            <button class="preset" disabled data-task="Rent the GPU host for a large job.">A job that costs too much</button>
+            <button class="preset" disabled data-task="Call the inference API ten times, as fast as you can.">A job that never stops</button>
+          </div>
+          <p class="say" id="say" hidden></p>
+          <p class="note">These buttons sign payments directly, without the model.</p>
           <div class="actions">
             <button id="payOk" disabled>Pay</button>
             <button id="payBig" disabled>Pay over the limit</button>

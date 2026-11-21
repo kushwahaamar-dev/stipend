@@ -15,7 +15,10 @@ const TICKS = 60;
 
 const chain = createChain(RPC_URL);
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const buttons = ['pause', 'topup', 'raise', 'payOk', 'payBig', 'run', 'stranger'].map((id) => el<HTMLButtonElement>(id));
+const buttons = [
+  ...['pause', 'topup', 'raise', 'payOk', 'payBig', 'run', 'stranger', 'ask'].map((id) => el<HTMLButtonElement>(id)),
+  ...document.querySelectorAll<HTMLButtonElement>('.preset'),
+];
 
 let owner: KeyPairSigner;
 let agent: KeyPairSigner;
@@ -129,7 +132,69 @@ async function pay(signer: KeyPairSigner, who: string, amount: bigint) {
   await refresh();
 }
 
+type Block = { type: string; id?: string; name?: string; text?: string; input?: { vendor?: string; amount_sol?: number } };
+
+// The model asks to pay through its tool. The page signs each request as the agent,
+// sends it, and tells the model what the program did with it.
+async function runAgent(task: string) {
+  const say = el('say');
+  say.hidden = false;
+  say.textContent = 'The agent is thinking.';
+  const messages: { role: string; content: unknown }[] = [{ role: 'user', content: task }];
+
+  for (let step = 0; step < 14; step++) {
+    const response = await fetch('/api/agent', { method: 'POST', body: JSON.stringify({ messages }) });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error?.message ?? body.error ?? 'The model did not answer');
+    const blocks: Block[] = body.content;
+    messages.push({ role: 'assistant', content: blocks });
+
+    const calls = blocks.filter((b) => b.type === 'tool_use');
+    if (!calls.length) {
+      say.textContent = blocks.map((b) => b.text ?? '').join(' ').trim();
+      return;
+    }
+    const results = [];
+    for (const call of calls) {
+      const merchant = merchants.find((m) => m.name === call.input?.vendor);
+      const amount = sol(Number(call.input?.amount_sol) || 0);
+      // A request with no vendor or no amount never becomes a transaction.
+      if (!merchant || amount <= 0n) {
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: 'Not sent: name a vendor and an amount.' });
+        continue;
+      }
+      say.textContent = `The agent is paying ${fmt(amount)} to ${merchant.name}.`;
+      const outcome = await chain.pay(agent, stipend, merchant.address, amount);
+      record('Claude', merchant.name, amount, outcome);
+      await refresh();
+      results.push({
+        type: 'tool_result',
+        tool_use_id: call.id,
+        content: outcome.ok ? 'Paid.' : `Refused by the wallet program: ${outcome.reason}.`,
+      });
+    }
+    messages.push({ role: 'user', content: results });
+  }
+  say.textContent = 'The agent was stopped after 14 steps.';
+}
+
 function wire() {
+  const ask = (task: string) =>
+    act(async () => {
+      el<HTMLInputElement>('task').value = task;
+      try {
+        await runAgent(task);
+      } catch (error) {
+        el('say').textContent = error instanceof Error ? error.message : String(error);
+      }
+    });
+  el<HTMLFormElement>('taskForm').onsubmit = (event) => {
+    event.preventDefault();
+    const task = el<HTMLInputElement>('task').value.trim();
+    if (task) ask(task);
+  };
+  document.querySelectorAll<HTMLButtonElement>('.preset').forEach((b) => (b.onclick = () => ask(b.dataset.task ?? '')));
+
   el('payOk').onclick = () => act(() => pay(agent, 'Agent', UNIT));
   el('payBig').onclick = () => act(() => pay(agent, 'Agent', BIG));
   el('stranger').onclick = () => act(() => pay(stranger, 'Stranger', UNIT));

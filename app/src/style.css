@@ -250,6 +250,51 @@ button:disabled {
   opacity: 0.6;
 }
 
+.field {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 0.3125rem;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+}
+.field:focus-within {
+  border-color: var(--faint);
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  padding: 0 0.625rem;
+}
+.field input:focus-visible {
+  outline: none;
+}
+.field input::placeholder {
+  color: var(--faint);
+}
+.field button {
+  background: var(--fg);
+  color: var(--bg);
+}
+.field button:hover:not(:disabled) {
+  background: var(--muted);
+}
+.say {
+  margin-top: 1rem;
+  padding-left: 0.875rem;
+  border-left: 2px solid var(--lit);
+  font-size: 0.875rem;
+  text-wrap: pretty;
+}
+.say + .note {
+  margin-top: 1.25rem;
+}
+
 .ledger {
   list-style: none;
   padding: 0;
