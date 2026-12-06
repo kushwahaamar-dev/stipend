@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
-import { agentServer } from './agent-server';
+import { agentServer } from './agent-server.ts';
 
 // On devnet the page cannot airdrop, so it signs as a throwaway key that was funded by hand.
 // The key lives in .demo/owner.json, which is ignored by git. Never put a real wallet there.

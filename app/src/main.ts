@@ -15,6 +15,12 @@ const TICKS = 60;
 
 const chain = createChain(RPC_URL);
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const tag = <K extends keyof HTMLElementTagNameMap>(name: K, className: string, text?: string) => {
+  const node = document.createElement(name);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
 const buttons = [
   ...['pause', 'topup', 'raise', 'payOk', 'payBig', 'run', 'stranger', 'ask'].map((id) => el<HTMLButtonElement>(id)),
   ...document.querySelectorAll<HTMLButtonElement>('.preset'),
@@ -26,6 +32,7 @@ let stranger: KeyPairSigner;
 let stipend: Address;
 let merchants: { name: string; address: Address }[] = [];
 let view: StipendView | null = null;
+let lastLit = -1;
 let paid = 0;
 let refused = 0;
 
@@ -33,11 +40,6 @@ const fmt = (lamports: bigint) => `${(Number(lamports) / 1e9).toFixed(3)} SOL`;
 const short = (text: string) => `${text.slice(0, 4)}…${text.slice(-4)}`;
 const explorer = (kind: 'tx' | 'address', id: string) =>
   `https://explorer.solana.com/${kind}/${id}?cluster=${isLocal ? `custom&customUrl=${encodeURIComponent(RPC_URL)}` : 'devnet'}`;
-
-function drawRuler() {
-  const ruler = el('ruler');
-  ruler.replaceChildren(...Array.from({ length: TICKS }, () => document.createElement('i')));
-}
 
 // The program starts a new period on the first payment after the old one ends,
 // so once the period is over the page shows the budget as unspent.
@@ -62,7 +64,11 @@ function render() {
   el('pause').textContent = view.paused ? 'Resume the agent' : 'Pause the agent';
 
   const lit = Math.min(TICKS, Math.round((Number(spent) / Number(view.periodLimit)) * TICKS));
-  [...el('ruler').children].forEach((tick, i) => tick.classList.toggle('on', i < lit));
+  if (lit !== lastLit) {
+    lastLit = lit;
+    const ticks = el('ruler').children;
+    for (let i = 0; i < ticks.length; i++) ticks[i].classList.toggle('on', i < lit);
+  }
   el('meter').textContent =
     left > 0 && spent > 0n
       ? `${fmt(spent)} of ${fmt(view.periodLimit)} spent. The budget comes back in ${Math.ceil(left)} seconds.`
@@ -81,30 +87,23 @@ function record(who: string, to: string, amount: bigint | null, outcome: Outcome
   if (amount !== null) outcome.ok ? paid++ : refused++;
 
   const row = document.createElement('li');
-  const left = document.createElement('span');
-  left.className = 'amount';
-  left.textContent = amount === null ? who : fmt(amount).replace(' SOL', '');
-  const what = document.createElement('span');
-  what.className = 'what';
-  const verdict = document.createElement('span');
-  verdict.className = outcome.ok ? 'ok' : 'no';
-  verdict.textContent = outcome.ok ? (amount === null ? 'Done' : 'Paid') : 'Refused';
+  const left = tag('span', 'amount', amount === null ? who : fmt(amount).replace(' SOL', ''));
+  const what = tag('span', 'what');
+  const verdict = tag('span', outcome.ok ? 'ok' : 'no', outcome.ok ? (amount === null ? 'Done' : 'Paid') : 'Refused');
   what.append(verdict, amount === null ? ` · ${to}` : ` · ${who} to ${to}`);
-  const sig = document.createElement('a');
-  sig.className = 'sig';
-  sig.href = explorer('tx', outcome.signature);
-  sig.target = '_blank';
-  sig.rel = 'noreferrer';
-  sig.textContent = `${short(outcome.signature)} · ${outcome.ms} ms`;
+  const sig = Object.assign(tag('a', 'sig', `${short(outcome.signature)} · ${outcome.ms} ms`), {
+    href: explorer('tx', outcome.signature),
+    target: '_blank',
+    rel: 'noreferrer',
+  });
   row.append(left, what, sig);
-  if (!outcome.ok) {
-    const why = document.createElement('span');
-    why.className = 'why';
-    why.textContent = `${outcome.reason}.`;
-    row.append(why);
-  }
+  if (!outcome.ok) row.append(tag('span', 'why', `${outcome.reason}.`));
   ledger.prepend(row);
 }
+
+const errMsg = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const setAddrLink = (id: string, addr: string) =>
+  Object.assign(el<HTMLAnchorElement>(id), { textContent: short(addr), href: explorer('address', addr) });
 
 let busy = false;
 async function act(work: () => Promise<void>) {
@@ -114,7 +113,7 @@ async function act(work: () => Promise<void>) {
   try {
     await work();
   } catch (error) {
-    el('net').textContent = error instanceof Error ? error.message : String(error);
+    el('net').textContent = errMsg(error);
     el('dot').className = 'dot down';
   } finally {
     await refresh().catch(() => {});
@@ -185,7 +184,7 @@ function wire() {
       try {
         await runAgent(task);
       } catch (error) {
-        el('say').textContent = error instanceof Error ? error.message : String(error);
+        el('say').textContent = errMsg(error);
       }
     });
   el<HTMLFormElement>('taskForm').onsubmit = (event) => {
@@ -228,10 +227,8 @@ async function watchSlot() {
 }
 
 async function start() {
-  drawRuler();
-  const program = el<HTMLAnchorElement>('programLink');
-  program.textContent = short(STIPEND_PROGRAM_ADDRESS);
-  program.href = explorer('address', STIPEND_PROGRAM_ADDRESS);
+  el('ruler').replaceChildren(...Array.from({ length: TICKS }, () => document.createElement('i')));
+  setAddrLink('programLink', STIPEND_PROGRAM_ADDRESS);
 
   await watchSlot();
   setInterval(watchSlot, isLocal ? 1000 : 8000);
@@ -260,9 +257,7 @@ async function start() {
   if (!opened.ok) throw new Error(opened.reason);
   record('Owner', `opened the stipend with ${fmt(TERMS.deposit)}`, null, opened);
 
-  const link = el<HTMLAnchorElement>('stipendLink');
-  link.textContent = short(stipend);
-  link.href = explorer('address', stipend);
+  setAddrLink('stipendLink', stipend);
   await refresh();
   wire();
   buttons.forEach((b) => (b.disabled = false));
@@ -270,6 +265,6 @@ async function start() {
 
 start().catch((error) => {
   el('status').textContent = 'Not connected';
-  el('net').textContent = error instanceof Error ? error.message : String(error);
+  el('net').textContent = errMsg(error);
   el('dot').className = 'dot down';
 });

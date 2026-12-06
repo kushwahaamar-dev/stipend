@@ -76,12 +76,6 @@ pub struct Close<'info> {
     pub stipend: Account<'info, Stipend>,
 }
 
-fn check_limits(per_payment_limit: u64, period_limit: u64) -> Result<()> {
-    require!(per_payment_limit > 0, StipendError::InvalidLimits);
-    require!(period_limit >= per_payment_limit, StipendError::InvalidLimits);
-    Ok(())
-}
-
 fn deposit_from_owner<'info>(
     owner: &Signer<'info>,
     stipend: &Account<'info, Stipend>,
@@ -108,13 +102,12 @@ pub fn open(
     expires_at: i64,
     deposit: u64,
 ) -> Result<()> {
-    check_limits(per_payment_limit, period_limit)?;
+    Stipend::check_limits(per_payment_limit, period_limit)?;
     require!(period_seconds > 0, StipendError::InvalidLimits);
     let now = Clock::get()?.unix_timestamp;
     require!(expires_at == 0 || expires_at > now, StipendError::InvalidExpiry);
 
-    let stipend = &mut ctx.accounts.stipend;
-    stipend.set_inner(Stipend {
+    ctx.accounts.stipend.set_inner(Stipend {
         owner: ctx.accounts.owner.key(),
         agent: ctx.accounts.agent.key(),
         per_payment_limit,
@@ -170,47 +163,12 @@ pub fn pay(ctx: Context<Pay>, amount: u64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let stipend = &mut ctx.accounts.stipend;
 
-    require!(amount > 0, StipendError::ZeroAmount);
-    require!(!stipend.paused, StipendError::Paused);
-    require!(
-        stipend.expires_at == 0 || now < stipend.expires_at,
-        StipendError::Expired
-    );
-    require!(
-        amount <= stipend.per_payment_limit,
-        StipendError::PerPaymentLimitExceeded
-    );
-
-    let period_end = stipend
-        .period_start
-        .checked_add(stipend.period_seconds)
-        .ok_or(StipendError::Overflow)?;
-    if now >= period_end {
-        stipend.period_start = now;
-        stipend.spent_in_period = 0;
-    }
-
-    let spent = stipend
-        .spent_in_period
-        .checked_add(amount)
-        .ok_or(StipendError::Overflow)?;
-    require!(spent <= stipend.period_limit, StipendError::PeriodLimitExceeded);
-
     // The account must stay rent exempt, so only the SOL above that floor can be spent.
     let info = stipend.to_account_info();
-    let floor = Rent::get()?.minimum_balance(info.data_len());
-    let spendable = info.lamports().saturating_sub(floor);
-    require!(amount <= spendable, StipendError::InsufficientFunds);
-
-    stipend.spent_in_period = spent;
-    stipend.total_spent = stipend
-        .total_spent
-        .checked_add(amount)
-        .ok_or(StipendError::Overflow)?;
-    stipend.payment_count = stipend
-        .payment_count
-        .checked_add(1)
-        .ok_or(StipendError::Overflow)?;
+    stipend.apply_payment(amount, now, || {
+        let floor = Rent::get()?.minimum_balance(info.data_len());
+        Ok(info.lamports().saturating_sub(floor))
+    })?;
 
     stipend.sub_lamports(amount)?;
     ctx.accounts.recipient.add_lamports(amount)?;
@@ -226,7 +184,7 @@ pub fn pay(ctx: Context<Pay>, amount: u64) -> Result<()> {
 }
 
 pub fn set_limits(ctx: Context<Manage>, per_payment_limit: u64, period_limit: u64) -> Result<()> {
-    check_limits(per_payment_limit, period_limit)?;
+    Stipend::check_limits(per_payment_limit, period_limit)?;
     let stipend = &mut ctx.accounts.stipend;
     stipend.per_payment_limit = per_payment_limit;
     stipend.period_limit = period_limit;

@@ -70,7 +70,7 @@ test('generated instruction builders target the Stipend program address', async 
 
 test('account size and custom program error messages are defined', () => {
   assert.ok(getStipendSize() > 0);
-  for (let code = 6000; code <= 6009; code++) {
+  for (let code = 6000; code <= 6010; code++) {
     const msg = getStipendErrorMessage(code as StipendError);
     assert.equal(typeof msg, 'string');
     assert.ok(msg.length > 0, `missing error message for code ${code}`);

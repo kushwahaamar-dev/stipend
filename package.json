@@ -8,7 +8,7 @@
     "codama:generate": "node codama.mjs",
     "validator": "mkdir -p .anchor && solana-test-validator --reset --quiet --bind-address 127.0.0.1 --ledger .anchor/test-ledger --bpf-program 5avjExXebajp1A6n5EdJa4n2ndaXwyZ9Uwaauy79wWeZ target/deploy/stipend.so",
     "test": "tsx --test tests/stipend.test.ts",
-    "test:unit": "tsx --test tests/client.unit.test.ts",
+    "test:unit": "tsx --test tests/client.unit.test.ts tests/properties.test.ts",
     "dev": "vite app",
     "dev:devnet": "VITE_RPC_URL=https://api.devnet.solana.com vite app",
     "typecheck": "tsc --noEmit"

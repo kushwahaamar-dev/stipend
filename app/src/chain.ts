@@ -52,19 +52,38 @@ export type Terms = {
 
 export type StipendView = Stipend & { address: Address; balance: bigint; spendable: bigint };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const spendableOf = (balance: bigint, rentFloor: bigint): bigint =>
+  balance > rentFloor ? balance - rentFloor : 0n;
 
-function customCode(err: unknown): number | null {
-  const text = JSON.stringify(err, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
-  const match = /"Custom":"?(\d+)/.exec(text);
-  return match ? Number(match[1]) : null;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const bigintReplacer = (_: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
+
+export function customCode(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  if (Array.isArray(err)) {
+    for (const item of err) {
+      const found = customCode(item);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  const rec = err as Record<string, unknown>;
+  const c = rec.Custom;
+  if (typeof c === 'number' && Number.isInteger(c) && c >= 0) return c;
+  if (typeof c === 'bigint' && c >= 0n) return Number(c);
+  if (typeof c === 'string' && /^\d+$/.test(c)) return Number(c);
+  for (const key in rec) {
+    const found = customCode(rec[key]);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 function reasonFor(code: number | null, err: unknown): string {
   if (code !== null && code >= 6000 && code <= 6010) return getStipendErrorMessage(code as StipendError);
   if (code === 2006) return 'The stipend address does not match its owner and agent';
   if (code === 3012) return 'There is no stipend at this address';
-  return `The transaction failed: ${JSON.stringify(err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`;
+  return `The transaction failed: ${JSON.stringify(err, bigintReplacer)}`;
 }
 
 export function createChain(rpcUrl: string) {
@@ -83,8 +102,23 @@ export function createChain(rpcUrl: string) {
   }) as typeof base;
   const rpc = createSolanaRpcFromTransport(transport);
   const pollMs = /127\.0\.0\.1|localhost/.test(rpcUrl) ? 120 : 700;
+  const pdaCache = new Map<string, Address>();
   let rentFloor: bigint | null = null;
   let sequence = 0;
+
+  async function confirm(signature: Signature, intervalMs: number, timeoutMsg: string) {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const status = await rpc
+        .getSignatureStatuses([signature])
+        .send()
+        .then((r) => r.value[0])
+        .catch(() => null);
+      if (status && status.confirmationStatus !== 'processed') return status;
+      if (Date.now() > deadline) throw new Error(timeoutMsg);
+      await sleep(intervalMs);
+    }
+  }
 
   // Every transaction carries a slightly different compute limit, so two identical
   // payments in the same slot are still two transactions with two signatures.
@@ -105,38 +139,24 @@ export function createChain(rpcUrl: string) {
       .sendTransaction(getBase64EncodedWireTransaction(transaction), { encoding: 'base64', skipPreflight: true })
       .send();
 
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      // A failed status request, such as a rate limit, is tried again until the deadline.
-      const status = await rpc
-        .getSignatureStatuses([signature])
-        .send()
-        .then((r) => r.value[0])
-        .catch(() => null);
-      if (status && status.confirmationStatus !== 'processed') {
-        const ms = Math.round(performance.now() - started);
-        if (!status.err) return { ok: true, signature, ms };
-        const code = customCode(status.err);
-        return { ok: false, signature, ms, code, reason: reasonFor(code, status.err) };
-      }
-      if (Date.now() > deadline) throw new Error(`Transaction ${signature} was not confirmed in 30 seconds`);
-      await sleep(pollMs);
-    }
+    const status = await confirm(signature, pollMs, `Transaction ${signature} was not confirmed in 30 seconds`);
+    const ms = Math.round(performance.now() - started);
+    if (!status.err) return { ok: true, signature, ms };
+    const code = customCode(status.err);
+    return { ok: false, signature, ms, code, reason: reasonFor(code, status.err) };
   }
 
   async function airdrop(to: Address, amount: bigint) {
     const signature = await rpc.requestAirdrop(to, lamports(amount)).send();
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      const { value } = await rpc.getSignatureStatuses([signature]).send();
-      if (value[0] && value[0].confirmationStatus !== 'processed') return;
-      if (Date.now() > deadline) throw new Error('The airdrop was not confirmed in 30 seconds');
-      await sleep(150);
-    }
+    await confirm(signature, 150, 'The airdrop was not confirmed in 30 seconds');
   }
 
   async function stipendAddress(owner: Address, agent: Address) {
+    const key = `${owner}:${agent}`;
+    const cached = pdaCache.get(key);
+    if (cached) return cached;
     const [pda] = await findStipendPda({ owner, agent });
+    pdaCache.set(key, pda);
     return pda;
   }
 
@@ -157,16 +177,12 @@ export function createChain(rpcUrl: string) {
 
   const pay = (signer: KeyPairSigner, stipend: Address, recipient: Address, amount: bigint) =>
     send(signer, [getPayInstruction({ agent: signer, stipend, recipient, amount })]);
-
   const topUp = (owner: KeyPairSigner, stipend: Address, amount: bigint) =>
     send(owner, [getTopUpInstruction({ owner, stipend, amount })]);
-
   const setPaused = (owner: KeyPairSigner, stipend: Address, paused: boolean) =>
     send(owner, [getSetPausedInstruction({ owner, stipend, paused })]);
-
   const setLimits = (owner: KeyPairSigner, stipend: Address, perPaymentLimit: bigint, periodLimit: bigint) =>
     send(owner, [getSetLimitsInstruction({ owner, stipend, perPaymentLimit, periodLimit })]);
-
   const close = (owner: KeyPairSigner, stipend: Address) => send(owner, [getCloseInstruction({ owner, stipend })]);
 
   async function read(stipend: Address): Promise<StipendView | null> {
@@ -174,7 +190,7 @@ export function createChain(rpcUrl: string) {
     if (!account.exists) return null;
     rentFloor ??= BigInt(await rpc.getMinimumBalanceForRentExemption(BigInt(getStipendSize())).send());
     const balance = BigInt(account.lamports);
-    return { ...account.data, address: stipend, balance, spendable: balance - rentFloor };
+    return { ...account.data, address: stipend, balance, spendable: spendableOf(balance, rentFloor) };
   }
 
   const balanceOf = async (who: Address) => BigInt((await rpc.getBalance(who, { commitment: 'confirmed' }).send()).value);
